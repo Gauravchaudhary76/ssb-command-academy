@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { getCurrentUser, mapUserRow } from "@/lib/auth";
+import { getCurrentUser, mapUserRow, setSessionCookie } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { decryptSecret, encryptSecret, maskApiKey } from "@/lib/crypto";
 import { defaultModelForProvider } from "@/lib/ai/engine";
@@ -149,7 +149,9 @@ export async function PUT(req: NextRequest) {
     string,
     unknown
   >;
-  return NextResponse.json({ user: mapUserRow(updatedRow) });
+  const updatedUser = mapUserRow(updatedRow);
+  await setSessionCookie(updatedUser);
+  return NextResponse.json({ user: updatedUser });
 }
 
 export async function POST(req: NextRequest) {

@@ -68,9 +68,10 @@ export async function POST(req: NextRequest) {
       if (!demo) {
         return NextResponse.json({ error: "Demo account unavailable" }, { status: 404 });
       }
-      await setSessionCookie(String(demo.id));
+      const demoUser = mapUserRow(demo);
+      await setSessionCookie(demoUser);
       touchUserStreak(String(demo.id));
-      return NextResponse.json({ user: mapUserRow(demo) });
+      return NextResponse.json({ user: demoUser });
     }
 
     if (data.action === "login") {
@@ -80,9 +81,10 @@ export async function POST(req: NextRequest) {
       if (!row || !bcrypt.compareSync(data.password, String(row.password_hash))) {
         return NextResponse.json({ error: "Invalid email or password" }, { status: 401 });
       }
-      await setSessionCookie(String(row.id));
+      const loggedUser = mapUserRow(row);
+      await setSessionCookie(loggedUser);
       touchUserStreak(String(row.id));
-      return NextResponse.json({ user: mapUserRow(row) });
+      return NextResponse.json({ user: loggedUser });
     }
 
     // Register
@@ -152,12 +154,13 @@ export async function POST(req: NextRequest) {
       now
     );
 
-    await setSessionCookie(userId);
     const created = db.prepare("SELECT * FROM users WHERE id = ?").get(userId) as Record<
       string,
       unknown
     >;
-    return NextResponse.json({ user: mapUserRow(created) }, { status: 201 });
+    const createdUser = mapUserRow(created);
+    await setSessionCookie(createdUser);
+    return NextResponse.json({ user: createdUser }, { status: 201 });
   } catch (error) {
     console.error("Auth error:", error);
     return NextResponse.json({ error: "Authentication failed" }, { status: 500 });
