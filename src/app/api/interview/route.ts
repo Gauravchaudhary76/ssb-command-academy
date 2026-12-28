@@ -45,6 +45,13 @@ const interviewActionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 
+function parseCompletedEvaluation(raw: unknown, status: unknown) {
+  if (String(status) !== "completed") return null;
+  const parsed = safeParseJson<Record<string, unknown> | null>(raw as string, null);
+  if (!parsed || typeof parsed.communicationSkills !== "number") return null;
+  return parsed;
+}
+
 export async function GET(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -68,7 +75,7 @@ export async function GET(req: NextRequest) {
         status: String(row.status),
         durationSec: Number(row.duration_sec || 0),
         transcript: safeParseJson<InterviewTurn[]>(row.transcript_json as string, []),
-        evaluation: safeParseJson(row.evaluation_json as string, null),
+        evaluation: parseCompletedEvaluation(row.evaluation_json, row.status),
         audioRecordingUrl: row.audio_recording_url ? String(row.audio_recording_url) : null,
         createdAt: String(row.created_at),
         completedAt: row.completed_at ? String(row.completed_at) : null,

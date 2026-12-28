@@ -331,9 +331,14 @@ export function InterviewSimulatorClient({
   }
 
   function inspectPastSession(s: StoredSession) {
+    const validEval =
+      s.evaluation && typeof s.evaluation.communicationSkills === "number"
+        ? s.evaluation
+        : null;
     setSessionId(s.id);
-    setTranscript(s.transcript || []);
-    setEvaluation(s.evaluation);
+    setTranscript(Array.isArray(s.transcript) ? s.transcript : []);
+    setEvaluation(validEval);
+    setShouldConclude(false);
     setElapsedSec(s.durationSec || 0);
     setAudioDataUrl(s.audioRecordingUrl || null);
     setIsPaused(s.status === "paused");
@@ -608,7 +613,7 @@ export function InterviewSimulatorClient({
             </div>
 
             {/* Detailed Evaluation Report */}
-            {evaluation && (
+            {evaluation && typeof evaluation.communicationSkills === "number" && (
               <div className="command-card border-[#8da668]/40 p-6 space-y-5">
                 <div className="flex items-start justify-between gap-3">
                   <div>
@@ -623,20 +628,23 @@ export function InterviewSimulatorClient({
 
                 <div className="flex items-start gap-2 rounded-xl border border-[#d1ab56]/30 bg-[#1d180e] p-3 text-xs text-[#e7ca83]">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#d1ab56]" />
-                  <span>{evaluation.disclaimer}</span>
+                  <span>
+                    {evaluation.disclaimer ||
+                      "Preparation guidance only — not an official SSB assessment or recommendation prediction."}
+                  </span>
                 </div>
 
-                <p className="text-sm text-slate-200">{evaluation.overallReadinessNote}</p>
+                <p className="text-sm text-slate-200">{evaluation.overallReadinessNote || ""}</p>
 
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <MetricBar label="Communication Skills" value={evaluation.communicationSkills} />
-                  <MetricBar label="Clarity of Answers" value={evaluation.clarityOfAnswers} />
-                  <MetricBar label="Confidence in Delivery" value={evaluation.confidenceInDelivery} />
-                  <MetricBar label="Logical Thinking" value={evaluation.logicalThinking} />
-                  <MetricBar label="Self-Awareness" value={evaluation.selfAwareness} />
-                  <MetricBar label="Answer Relevance" value={evaluation.answerRelevance} />
-                  <MetricBar label="Specific Examples (STAR)" value={evaluation.specificExamples} />
-                  <MetricBar label="Consistency Across Answers" value={evaluation.consistencyAcrossAnswers} />
+                  <MetricBar label="Communication Skills" value={evaluation.communicationSkills ?? 0} />
+                  <MetricBar label="Clarity of Answers" value={evaluation.clarityOfAnswers ?? 0} />
+                  <MetricBar label="Confidence in Delivery" value={evaluation.confidenceInDelivery ?? 0} />
+                  <MetricBar label="Logical Thinking" value={evaluation.logicalThinking ?? 0} />
+                  <MetricBar label="Self-Awareness" value={evaluation.selfAwareness ?? 0} />
+                  <MetricBar label="Answer Relevance" value={evaluation.answerRelevance ?? 0} />
+                  <MetricBar label="Specific Examples (STAR)" value={evaluation.specificExamples ?? 0} />
+                  <MetricBar label="Consistency Across Answers" value={evaluation.consistencyAcrossAnswers ?? 0} />
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">
@@ -645,7 +653,7 @@ export function InterviewSimulatorClient({
                       Observed Strengths
                     </h3>
                     <ul className="space-y-1.5 text-xs text-slate-200">
-                      {evaluation.strengths.map((s, i) => (
+                      {(evaluation.strengths ?? []).map((s, i) => (
                         <li key={i} className="flex items-start gap-2">
                           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8da668]" />
                           <span>{s}</span>
@@ -658,7 +666,7 @@ export function InterviewSimulatorClient({
                       Areas Requiring Improvement
                     </h3>
                     <ul className="space-y-1.5 text-xs text-slate-200">
-                      {evaluation.areasForImprovement.map((a, i) => (
+                      {(evaluation.areasForImprovement ?? []).map((a, i) => (
                         <li key={i} className="flex items-start gap-2">
                           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#d1ab56]" />
                           <span>{a}</span>
@@ -668,10 +676,10 @@ export function InterviewSimulatorClient({
                   </div>
                 </div>
 
-                {evaluation.contradictionFlags?.length > 0 && (
+                {(evaluation.contradictionFlags?.length ?? 0) > 0 && (
                   <div className="rounded-xl border border-red-500/30 bg-red-950/20 p-4 space-y-1.5 text-xs text-red-200">
                     <p className="font-semibold">Consistency / Evidence Alerts:</p>
-                    {evaluation.contradictionFlags.map((c, i) => (
+                    {(evaluation.contradictionFlags ?? []).map((c, i) => (
                       <p key={i}>• {c}</p>
                     ))}
                   </div>
@@ -679,24 +687,23 @@ export function InterviewSimulatorClient({
 
                 <div className="rounded-xl border border-slate-800 bg-[#090f1a] p-4 space-y-1.5 text-xs text-slate-300">
                   <p className="font-semibold text-white">Personalized Next Recommendations:</p>
-                  {evaluation.personalizedRecommendations.map((r, i) => (
+                  {(evaluation.personalizedRecommendations ?? []).map((r, i) => (
                     <p key={i}>
                       {i + 1}. {r}
                     </p>
                   ))}
-                  {evaluation.recommendedPracticeQuestions &&
-                    evaluation.recommendedPracticeQuestions.length > 0 && (
-                      <div className="pt-2 border-t border-slate-800/80 mt-2 space-y-1">
-                        <p className="font-semibold text-[#d1ab56]">
-                          Recommended Follow-Up Practice Questions:
+                  {(evaluation.recommendedPracticeQuestions?.length ?? 0) > 0 && (
+                    <div className="pt-2 border-t border-slate-800/80 mt-2 space-y-1">
+                      <p className="font-semibold text-[#d1ab56]">
+                        Recommended Follow-Up Practice Questions:
+                      </p>
+                      {(evaluation.recommendedPracticeQuestions ?? []).map((q, idx) => (
+                        <p key={idx} className="text-slate-300">
+                          • {q}
                         </p>
-                        {evaluation.recommendedPracticeQuestions.map((q, idx) => (
-                          <p key={idx} className="text-slate-300">
-                            • {q}
-                          </p>
-                        ))}
-                      </div>
-                    )}
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             )}
