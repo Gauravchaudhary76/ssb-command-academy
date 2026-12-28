@@ -11,10 +11,12 @@ import {
   Users,
 } from "lucide-react";
 import { AppShell } from "./AppShell";
+import { VirtualGTOSimulator } from "./VirtualGTOSimulator";
 import { GTO_TASKS } from "@/lib/data/gto-data";
 import { UserProfile } from "@/types/ssb";
 
 export function GTOClient({ user, aiLabel }: { user: UserProfile; aiLabel: string }) {
+  const [viewMode, setViewMode] = useState<"simulator" | "guides">("simulator");
   const [selectedId, setSelectedId] = useState(GTO_TASKS[0].id);
   const [topicIdx, setTopicIdx] = useState(0);
   const [practiceText, setPracticeText] = useState("");
@@ -90,16 +92,41 @@ export function GTOClient({ user, aiLabel }: { user: UserProfile; aiLabel: strin
   return (
     <AppShell user={user} aiProviderLabel={aiLabel}>
       <div className="space-y-6">
-        <div>
-          <span className="font-mono-tech text-xs text-[#8da668]">STAGE II · GTO ACADEMY</span>
-          <h1 className="font-display text-2xl font-bold text-white">
-            Group Testing Officer (GTO) Tasks &amp; AI Discussion Lab
-          </h1>
-          <p className="mt-1 text-sm text-slate-400">
-            Master all 9 GTO tasks—rules, structural demonstrations, mistakes to avoid, evaluation
-            criteria, and interactive AI discussion practice.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <span className="font-mono-tech text-xs text-[#8da668]">STAGE II · GTO ACADEMY</span>
+            <h1 className="font-display text-2xl font-bold text-white">
+              Virtual GTO Practice &amp; 9-Task Academy
+            </h1>
+            <p className="mt-1 text-sm text-slate-400">
+              Switch between interactive multi-participant GTO simulations (GD, GPE Map, Lecturette,
+              Command Task, IO) and the complete 9-task rulebook.
+            </p>
+          </div>
+          <div className="flex rounded-xl border border-slate-800 bg-[#0d1420] p-1 text-xs">
+            <button
+              onClick={() => setViewMode("simulator")}
+              className={`rounded-lg px-4 py-2 font-semibold transition ${
+                viewMode === "simulator" ? "bg-[#6f8550] text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              Interactive GTO Simulator
+            </button>
+            <button
+              onClick={() => setViewMode("guides")}
+              className={`rounded-lg px-4 py-2 font-semibold transition ${
+                viewMode === "guides" ? "bg-[#6f8550] text-white" : "text-slate-400 hover:text-white"
+              }`}
+            >
+              All 9 GTO Task Guides
+            </button>
+          </div>
         </div>
+
+        {viewMode === "simulator" ? (
+          <VirtualGTOSimulator />
+        ) : (
+          <>
 
         {/* 9 Task Selector Pills */}
         <div className="flex flex-wrap gap-2">
@@ -288,6 +315,8 @@ export function GTOClient({ user, aiLabel }: { user: UserProfile; aiLabel: strin
             )}
           </div>
         </div>
+          </>
+        )}
       </div>
     </AppShell>
   );

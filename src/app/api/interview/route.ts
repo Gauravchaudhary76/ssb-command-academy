@@ -8,7 +8,7 @@ import {
   evaluateInterviewSession,
   generateNextInterviewTurn,
 } from "@/lib/ai/engine";
-import { InterviewTurn } from "@/types/ssb";
+import { DifficultyLevel, InterviewTurn } from "@/types/ssb";
 
 export const runtime = "nodejs";
 
@@ -19,6 +19,8 @@ const interviewActionSchema = z.discriminatedUnion("action", [
     entryType: z
       .enum(["NDA", "CDS", "AFCAT", "NCC Special Entry", "TGC / TES / Other"])
       .optional(),
+    difficulty: z.enum(["Beginner", "Intermediate", "Advanced"]).default("Intermediate"),
+    targetDurationMin: z.union([z.literal(15), z.literal(30), z.literal(45)]).default(30),
   }),
   z.object({
     action: z.literal("turn"),
@@ -27,9 +29,19 @@ const interviewActionSchema = z.discriminatedUnion("action", [
     elapsedSec: z.number().min(0).default(0),
   }),
   z.object({
+    action: z.literal("pause"),
+    sessionId: z.string().min(1),
+    elapsedSec: z.number().min(0).default(0),
+  }),
+  z.object({
+    action: z.literal("resume"),
+    sessionId: z.string().min(1),
+  }),
+  z.object({
     action: z.literal("complete"),
     sessionId: z.string().min(1),
     durationSec: z.number().min(0).default(0),
+    audioRecordingUrl: z.string().max(4000000).optional(),
   }),
 ]);
 
@@ -51,10 +63,13 @@ export async function GET(req: NextRequest) {
         id: String(row.id),
         mode: String(row.mode),
         entryType: String(row.entry_type),
+        difficulty: String(row.difficulty || "Intermediate"),
+        targetDurationMin: Number(row.target_duration_min || 30),
         status: String(row.status),
         durationSec: Number(row.duration_sec || 0),
         transcript: safeParseJson<InterviewTurn[]>(row.transcript_json as string, []),
         evaluation: safeParseJson(row.evaluation_json as string, null),
+        audioRecordingUrl: row.audio_recording_url ? String(row.audio_recording_url) : null,
         createdAt: String(row.created_at),
         completedAt: row.completed_at ? String(row.completed_at) : null,
       },
@@ -69,10 +84,13 @@ export async function GET(req: NextRequest) {
     id: String(row.id),
     mode: String(row.mode),
     entryType: String(row.entry_type),
+    difficulty: String(row.difficulty || "Intermediate"),
+    targetDurationMin: Number(row.target_duration_min || 30),
     status: String(row.status),
     durationSec: Number(row.duration_sec || 0),
     transcript: safeParseJson<InterviewTurn[]>(row.transcript_json as string, []),
     evaluation: safeParseJson(row.evaluation_json as string, null),
+    audioRecordingUrl: row.audio_recording_url ? String(row.audio_recording_url) : null,
     createdAt: String(row.created_at),
     completedAt: row.completed_at ? String(row.completed_at) : null,
   }));
@@ -102,6 +120,8 @@ export async function POST(req: NextRequest) {
       userId: user.id,
       piq,
       entryType,
+      difficulty: parsed.data.difficulty,
+      targetDurationMin: parsed.data.targetDurationMin,
       transcript: [],
       elapsedSec: 0,
     });
@@ -121,15 +141,19 @@ export async function POST(req: NextRequest) {
     const now = new Date().toISOString();
 
     db.prepare(`
-      INSERT INTO interview_sessions (id, user_id, mode, entry_type, status, duration_sec, transcript_json, evaluation_json, piq_snapshot_json, created_at)
-      VALUES (?, ?, ?, ?, 'in_progress', 0, ?, '{}', ?, ?)
+      INSERT INTO interview_sessions (
+        id, user_id, mode, entry_type, difficulty, target_duration_min, status, duration_sec,
+        transcript_json, evaluation_json, piq_snapshot_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'in_progress', 0, ?, '{}', ?, ?)
     `).run(
       id,
       user.id,
       parsed.data.mode,
       entryType,
+      parsed.data.difficulty,
+      parsed.data.targetDurationMin,
       JSON.stringify(transcript),
-      JSON.stringify({ board: user.targetBoard, entryType }),
+      JSON.stringify({ board: user.targetBoard, entryType, difficulty: parsed.data.difficulty }),
       now
     );
 
@@ -137,10 +161,26 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       sessionId: id,
       entryType,
+      difficulty: parsed.data.difficulty,
+      targetDurationMin: parsed.data.targetDurationMin,
       mode: parsed.data.mode,
       transcript,
       shouldConclude: false,
     });
+  }
+
+  if (parsed.data.action === "pause") {
+    db.prepare(
+      "UPDATE interview_sessions SET status = 'paused', duration_sec = ? WHERE id = ? AND user_id = ?"
+    ).run(parsed.data.elapsedSec, parsed.data.sessionId, user.id);
+    return NextResponse.json({ status: "paused", elapsedSec: parsed.data.elapsedSec });
+  }
+
+  if (parsed.data.action === "resume") {
+    db.prepare(
+      "UPDATE interview_sessions SET status = 'in_progress' WHERE id = ? AND user_id = ?"
+    ).run(parsed.data.sessionId, user.id);
+    return NextResponse.json({ status: "in_progress" });
   }
 
   if (parsed.data.action === "turn") {
@@ -162,6 +202,8 @@ export async function POST(req: NextRequest) {
       userId: user.id,
       piq,
       entryType: (row.entry_type as typeof user.entryType) || user.entryType,
+      difficulty: (row.difficulty as DifficultyLevel) || "Intermediate",
+      targetDurationMin: Number(row.target_duration_min || 30),
       transcript: updatedTranscript,
       elapsedSec: parsed.data.elapsedSec,
     });
@@ -177,7 +219,7 @@ export async function POST(req: NextRequest) {
 
     const finalTranscript = [...updatedTranscript, ioTurn];
     db.prepare(
-      "UPDATE interview_sessions SET transcript_json = ?, duration_sec = ? WHERE id = ?"
+      "UPDATE interview_sessions SET status = 'in_progress', transcript_json = ?, duration_sec = ? WHERE id = ?"
     ).run(JSON.stringify(finalTranscript), parsed.data.elapsedSec, parsed.data.sessionId);
 
     return NextResponse.json({
@@ -207,9 +249,15 @@ export async function POST(req: NextRequest) {
   const completedAt = new Date().toISOString();
   db.prepare(`
     UPDATE interview_sessions
-    SET status = 'completed', duration_sec = ?, evaluation_json = ?, completed_at = ?
+    SET status = 'completed', duration_sec = ?, evaluation_json = ?, audio_recording_url = COALESCE(?, audio_recording_url), completed_at = ?
     WHERE id = ?
-  `).run(durationSec, JSON.stringify(evaluation), completedAt, parsed.data.sessionId);
+  `).run(
+    durationSec,
+    JSON.stringify(evaluation),
+    parsed.data.audioRecordingUrl ?? null,
+    completedAt,
+    parsed.data.sessionId
+  );
 
   touchUserStreak(user.id);
   return NextResponse.json({
@@ -217,6 +265,7 @@ export async function POST(req: NextRequest) {
     status: "completed",
     transcript,
     evaluation,
+    audioRecordingUrl: parsed.data.audioRecordingUrl ?? null,
     completedAt,
   });
 }

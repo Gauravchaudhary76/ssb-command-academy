@@ -2,6 +2,7 @@ import { getDb } from "@/lib/db";
 import { decryptSecret } from "@/lib/crypto";
 import {
   AIProviderType,
+  DifficultyLevel,
   EntryType,
   InterviewEvaluation,
   InterviewTurn,
@@ -59,7 +60,7 @@ export function defaultModelForProvider(provider: AIProviderType): string {
   }
 }
 
-async function callExternalLLMJson<T>(
+export async function callExternalLLMJson<T>(
   config: ResolvedAIConfig,
   systemPrompt: string,
   userPrompt: string
@@ -229,6 +230,8 @@ export async function generateNextInterviewTurn(params: {
   userId: string;
   piq: PIQProfile;
   entryType: EntryType;
+  difficulty?: DifficultyLevel;
+  targetDurationMin?: number;
   transcript: InterviewTurn[];
   elapsedSec: number;
 }): Promise<{
@@ -237,9 +240,18 @@ export async function generateNextInterviewTurn(params: {
   followUpReason: string;
   shouldConclude: boolean;
 }> {
-  const { userId, piq, entryType, transcript, elapsedSec } = params;
+  const {
+    userId,
+    piq,
+    entryType,
+    difficulty = "Intermediate",
+    targetDurationMin = 30,
+    transcript,
+    elapsedSec,
+  } = params;
   const config = getUserAIConfig(userId);
   const candidateTurns = transcript.filter((t) => t.role === "candidate");
+  const targetTurns = targetDurationMin >= 45 ? 12 : targetDurationMin >= 30 ? 9 : 6;
 
   const aiNext = await callExternalLLMJson<{
     question: string;
@@ -248,15 +260,18 @@ export async function generateNextInterviewTurn(params: {
     shouldConclude: boolean;
   }>(
     config,
-    `You are an experienced Indian Armed Forces SSB Interviewing Officer (IO) conducting a realistic ${entryType} Personal Interview.
+    `You are an experienced Indian Armed Forces SSB Interviewing Officer (IO) conducting a ${difficulty}-level ${targetDurationMin}-minute ${entryType} Personal Interview.
 Rules:
 - Be calm, observant, polite, and probing—never robotic or generic.
+- Difficulty tuning: Beginner = clear single-topic probes + encouraging follow-ups; Intermediate = PIQ rapid-fire + concrete example checks + situational dilemma; Advanced = sharp multi-part rapid-fire, stress-testing cross-questions on contradictions, unexpected lateral pivots, and deep defence/geopolitical probes.
 - Read the candidate's latest answer closely: if it is vague, overly rehearsed, lacks specific examples, or conflicts with their PIQ, ask a sharp natural follow-up referencing their exact words.
-- Mix PIQ probes, rapid-fire multi-part personal/academic questions, unexpected lateral questions, current defence affairs, and practical situational dilemmas.
-- Conclude naturally after 8–10 candidate answers or >= 15 minutes unless a critical follow-up remains.
+- Cover family, education, friends, hobbies, achievements, failures, leadership, defence knowledge, current affairs, and situational questions.
+- Conclude naturally after ~${targetTurns} candidate answers or >= ${targetDurationMin * 60} seconds unless a critical follow-up remains.
 - Return JSON: { "question": string, "topic": string, "followUpReason": string, "shouldConclude": boolean }.`,
     JSON.stringify({
       entryType,
+      difficulty,
+      targetDurationMin,
       elapsedSec,
       turnCount: candidateTurns.length,
       piq,
@@ -273,14 +288,19 @@ Rules:
   const lastCandidate = candidateTurns[candidateTurns.length - 1]?.text.trim() || "";
   const turnIdx = candidateTurns.length;
 
-  // Turn 0: Opening personalized rapid-fire anchored on PIQ
   if (turnIdx === 0) {
     const city = piq.stateDistrict || "your hometown";
     const latestEdu = piq.education?.[piq.education.length - 1]?.level || "your graduation";
+    const opening =
+      difficulty === "Beginner"
+        ? `Welcome, ${name}. Make yourself comfortable. To begin, tell me briefly about ${city}, your studies up to ${latestEdu}, and what your normal day looks like right now.`
+        : difficulty === "Advanced"
+        ? `Good morning, ${name}. Let's start directly—walk me through ${city} (two socio-economic challenges there), your complete academic trajectory from 10th to ${latestEdu} including any dips, your favourite and toughest subjects, who your closest friends are and why, and your exact hour-by-hour weekday routine.`
+        : `Welcome, ${name}. Take a seat comfortably. Let us start with a quick overview—tell me about ${city}, your educational journey up to ${latestEdu}, your favourite subjects and the one you disliked most, and how you spend an average weekday right now.`;
     return {
-      question: `Welcome, ${name}. Take a seat comfortably. Let us start with a quick overview—tell me about ${city}, your educational journey up to ${latestEdu}, your favourite subjects and the one you disliked most, and how you spend an average weekday right now.`,
-      topic: "PIQ Opening & Rapid Fire",
-      followUpReason: "Standard SSB IO rapid-fire sequence testing memory, structure, and composure.",
+      question: opening,
+      topic: `PIQ Opening (${difficulty})`,
+      followUpReason: `Tailored ${difficulty} IO opening sequence anchored on your PIQ.`,
       shouldConclude: false,
     };
   }
@@ -383,11 +403,23 @@ Rules:
     };
   }
 
+  if (turnIdx >= targetTurns) {
+    return {
+      question: `Thank you, ${name}. Before we wrap up this ${targetDurationMin}-minute ${difficulty.toLowerCase()} interview, is there any important achievement, challenge, or question you wanted to share that we did not cover today?`,
+      topic: "Closing Reflection",
+      followUpReason: "Final IO closing question allowing candidate self-advocacy.",
+      shouldConclude: true,
+    };
+  }
+
   return {
-    question: `Thank you, ${name}. Before we wrap up this interview, is there any important achievement, challenge, or question you wanted to share that we did not cover today?`,
-    topic: "Closing Reflection",
-    followUpReason: "Final IO closing question allowing candidate self-advocacy.",
-    shouldConclude: turnIdx >= 8 || elapsedSec >= 900,
+    question:
+      difficulty === "Advanced"
+        ? `Let's pressure-test "${quotedSnippet}" one step further: what would your strongest critic or a dissenting teammate say was the biggest flaw in your approach during that phase?`
+        : `Thank you, ${name}. Share one personal failure or tough setback from the last two years that changed how you make decisions today.`,
+    topic: "Failures, Growth & Reflection",
+    followUpReason: "Probing resilience, accountability, and genuine self-awareness.",
+    shouldConclude: turnIdx >= targetTurns - 1 || elapsedSec >= targetDurationMin * 60,
   };
 }
 
@@ -517,6 +549,11 @@ Also return overallReadinessNote, strengths[], areasForImprovement[], personaliz
       "Review your PIQ hobbies and academic gaps so every claim has a 30-second concrete story.",
       "Practice one 3-minute Lecturette and one timed GPE triage drill before your next mock.",
       "Re-run a voice-mode interview focusing on keeping answers between 45 and 75 seconds.",
+    ],
+    recommendedPracticeQuestions: [
+      `Walk me through your exact role and measurable takeaway from '${piq.leadershipRoles || "your biggest team responsibility"}'.`,
+      `Name two recent national defence developments and explain how they affect ${entryType} operations.`,
+      `Tell me about a failure where you misjudged a situation—what changed in your routine afterward?`,
     ],
     contradictionFlags,
     disclaimer:

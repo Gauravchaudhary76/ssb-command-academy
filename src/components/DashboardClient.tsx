@@ -117,11 +117,18 @@ export function DashboardClient() {
                   Launch AI Interview Simulator
                 </Link>
                 <Link
-                  href="/academy"
-                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-slate-600 hover:bg-slate-800"
+                  href="/academy/gto"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-[#8da668]"
                 >
                   <Compass className="h-4 w-4 text-[#8da668]" />
-                  Open 5-Day SSB Academy
+                  Virtual GTO Lab
+                </Link>
+                <Link
+                  href="/personality"
+                  className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900/80 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:border-[#64a8d1]"
+                >
+                  <CheckCircle2 className="h-4 w-4 text-[#64a8d1]" />
+                  AI Comm Coach
                 </Link>
               </div>
             </div>
@@ -180,27 +187,29 @@ export function DashboardClient() {
 
           <div className="command-card command-card-interactive p-5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Stage I &amp; Psych Logs</span>
-              <CheckCircle2 className="h-4 w-4 text-[#64a8d1]" />
+              <span className="text-xs font-medium text-slate-400">Virtual GTO Sim</span>
+              <Compass className="h-4 w-4 text-[#8da668]" />
             </div>
             <p className="mt-2 font-display text-2xl font-bold text-white">
-              {analytics.ppdtCount + analytics.psychCount}
+              {analytics.gtoAvgScore > 0 ? `${analytics.gtoAvgScore}%` : "—"}
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              {analytics.ppdtCount} PPDT · {analytics.psychCount} Psych responses
+              {analytics.gtoSimCount} GD / GPE / Lecturette / CT sims
             </p>
           </div>
 
           <div className="command-card command-card-interactive p-5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-400">Defence GK Quiz</span>
-              <TrendingUp className="h-4 w-4 text-[#8da668]" />
+              <span className="text-xs font-medium text-slate-400">AI Comm Coach</span>
+              <TrendingUp className="h-4 w-4 text-[#64a8d1]" />
             </div>
             <p className="mt-2 font-display text-2xl font-bold text-white">
-              {analytics.quizAvgScore > 0 ? `${analytics.quizAvgScore}%` : "—"}
+              {analytics.commCoachScore > 0 ? `${analytics.commCoachScore}%` : "—"}
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              Total logged activities: {analytics.totalSessions}
+              {analytics.avgWpm > 0
+                ? `${analytics.avgWpm} WPM · ${analytics.avgFillerCount} avg fillers`
+                : `${analytics.commSessionCount} voice drills`}
             </p>
           </div>
         </div>

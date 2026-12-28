@@ -3,6 +3,30 @@ export type PrepLevel = "Beginner" | "Intermediate" | "Advanced";
 export type DifficultyLevel = "Beginner" | "Intermediate" | "Advanced";
 export type AIProviderType = "local" | "gemini" | "openai" | "anthropic";
 
+export interface GDMessage {
+  id: string;
+  speaker: string;
+  chestNo: string;
+  stance: string;
+  role: "candidate" | "ai_peer";
+  text: string;
+  timestamp: string;
+}
+
+export interface SpeechAnalysisMetrics {
+  wordCount: number;
+  wpm: number;
+  fillerCount: number;
+  fillerWordsFound: string[];
+  clarityScore: number;
+  grammarNotes: string[];
+  vocabularyScore: number;
+  vocabularyHighlights: string[];
+  pauseConsistency: string;
+  overallScore: number;
+  suggestions: string[];
+}
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -143,6 +167,7 @@ export interface InterviewEvaluation {
   strengths: string[];
   areasForImprovement: string[];
   personalizedRecommendations: string[];
+  recommendedPracticeQuestions?: string[];
   contradictionFlags: string[];
   disclaimer: string;
 }

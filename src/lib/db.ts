@@ -113,13 +113,29 @@ export function getDb(): DatabaseSync {
       user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       mode TEXT NOT NULL DEFAULT 'text',
       entry_type TEXT NOT NULL DEFAULT 'CDS',
+      difficulty TEXT NOT NULL DEFAULT 'Intermediate',
+      target_duration_min INTEGER NOT NULL DEFAULT 30,
       status TEXT NOT NULL DEFAULT 'in_progress',
       duration_sec INTEGER NOT NULL DEFAULT 0,
       transcript_json TEXT NOT NULL DEFAULT '[]',
       evaluation_json TEXT NOT NULL DEFAULT '{}',
       piq_snapshot_json TEXT NOT NULL DEFAULT '{}',
+      audio_recording_url TEXT,
       created_at TEXT NOT NULL,
       completed_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS gto_simulations (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      sim_type TEXT NOT NULL,
+      title TEXT NOT NULL,
+      score REAL NOT NULL DEFAULT 0,
+      duration_sec INTEGER NOT NULL DEFAULT 0,
+      transcript_json TEXT NOT NULL DEFAULT '[]',
+      submission_json TEXT NOT NULL DEFAULT '{}',
+      feedback_json TEXT NOT NULL DEFAULT '{}',
+      created_at TEXT NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS study_plans (
@@ -152,14 +168,31 @@ export function getDb(): DatabaseSync {
       response_text TEXT NOT NULL,
       duration_sec INTEGER NOT NULL DEFAULT 0,
       self_rating INTEGER NOT NULL DEFAULT 3,
+      mode TEXT NOT NULL DEFAULT 'challenge',
+      audio_recording_url TEXT,
+      metrics_json TEXT NOT NULL DEFAULT '{}',
       ai_feedback_json TEXT NOT NULL DEFAULT '{}',
       created_at TEXT NOT NULL
     );
   `);
 
+  ensureColumn(db, "interview_sessions", "difficulty", "TEXT NOT NULL DEFAULT 'Intermediate'");
+  ensureColumn(db, "interview_sessions", "target_duration_min", "INTEGER NOT NULL DEFAULT 30");
+  ensureColumn(db, "interview_sessions", "audio_recording_url", "TEXT");
+  ensureColumn(db, "personality_logs", "mode", "TEXT NOT NULL DEFAULT 'challenge'");
+  ensureColumn(db, "personality_logs", "audio_recording_url", "TEXT");
+  ensureColumn(db, "personality_logs", "metrics_json", "TEXT NOT NULL DEFAULT '{}'");
+
   seedDemoCadet(db);
   dbInstance = db;
   return db;
+}
+
+function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
 }
 
 function seedDemoCadet(db: DatabaseSync) {
@@ -461,23 +494,62 @@ function seedDemoCadet(db: DatabaseSync) {
     now.toISOString()
   );
 
-  // Seed personality logs
+  // Seed personality logs with speech metrics
   db.prepare(`
-    INSERT INTO personality_logs (id, user_id, skill_area, exercise_title, response_text, duration_sec, self_rating, ai_feedback_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO personality_logs (id, user_id, skill_area, exercise_title, response_text, duration_sec, self_rating, mode, metrics_json, ai_feedback_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     "pl-1",
     demoId,
     "Public Speaking",
     "90-Second Extempore Drill (No Fillers)",
-    "Discipline is often mistaken for rigid control, yet in mountain trekking and NCC camps I found that shared standards remove hesitation when weather turns...",
+    "Discipline is often mistaken for rigid control, yet in mountain trekking and NCC camps I found that shared standards remove hesitation when weather turns unpredictable.",
     84,
     4,
+    "public_speaking",
+    JSON.stringify({
+      wordCount: 25,
+      wpm: 122,
+      fillerCount: 0,
+      fillerWordsFound: [],
+      clarityScore: 84,
+      grammarNotes: ["Clean active-voice sentence structure."],
+      vocabularyScore: 82,
+      vocabularyHighlights: ["unpredictable", "hesitation", "standards"],
+      pauseConsistency: "Balanced steady pacing",
+      overallScore: 83,
+      suggestions: ["Pause half a beat before your closing takeaway."],
+    }),
     JSON.stringify({
       clarity: 84,
       fillerRisk: "Low",
       tip: "Strong concrete opening; pause half a beat before your closing takeaway.",
     }),
     new Date(now.getTime() - 86400000).toISOString()
+  );
+
+  // Seed Virtual GTO Simulation sample
+  db.prepare(`
+    INSERT INTO gto_simulations (id, user_id, sim_type, title, score, duration_sec, transcript_json, submission_json, feedback_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    "gto-seed-1",
+    demoId,
+    "GPE",
+    "Coastal Cyclone Warning & Bridge Crisis",
+    82,
+    420,
+    JSON.stringify([]),
+    JSON.stringify({
+      priorities: ["1. Stranded fishing boat alert", "2. School bus bridge diversion"],
+    }),
+    JSON.stringify({
+      score: 82,
+      timeManagement: "Realistic distance-to-speed calculation.",
+      prioritization: "Correctly prioritized life-safety emergencies first.",
+      practicality: "Clear sub-group division with rendezvous timing.",
+      summary: "Strong GPE triage. Ensure communication channel (Coast Guard / Police) is explicitly named.",
+    }),
+    new Date(now.getTime() - 2 * 86400000).toISOString()
   );
 }

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { encryptSecret, decryptSecret, maskApiKey } from "@/lib/crypto";
 import { generateStudyPlanTasks, rebalanceStudyPlanTasks } from "@/lib/study-plan";
 import { evaluateInterviewSession, generateNextInterviewTurn } from "@/lib/ai/engine";
+import { computeLocalSpeechMetrics } from "@/lib/ai/comm-coach";
+import { evaluateGDPerformance, generateGDGroupResponses } from "@/lib/ai/gto-engine";
 import { getDb } from "@/lib/db";
 import { PIQProfile } from "@/types/ssb";
 
@@ -117,5 +119,45 @@ describe("Core SSB Platform Logic", () => {
     });
     expect(evalRes.communicationSkills).toBeGreaterThanOrEqual(48);
     expect(evalRes.disclaimer.toLowerCase()).toContain("not an official ssb assessment");
+  });
+
+  it("computes speech speed, filler words, and vocabulary metrics accurately", () => {
+    const metrics = computeLocalSpeechMetrics(
+      "Um I actually coordinated our team and prioritized safety first, basically ensuring transparent execution.",
+      30
+    );
+    expect(metrics.wordCount).toBeGreaterThan(10);
+    expect(metrics.wpm).toBeGreaterThan(20);
+    expect(metrics.fillerCount).toBeGreaterThanOrEqual(3);
+    expect(metrics.fillerWordsFound).toContain("um");
+    expect(metrics.vocabularyHighlights).toContain("coordinated");
+  });
+
+  it("generates dynamic Virtual GD peer responses and evaluates group discussion", async () => {
+    const replies = await generateGDGroupResponses({
+      userId: "demo-cadet-001",
+      topicTitle: "Theatre Commands",
+      transcript: [],
+      candidatePoint: "Joint logistics and phased command integration reduce duplication.",
+    });
+    expect(replies.length).toBeGreaterThanOrEqual(2);
+
+    const evalGd = await evaluateGDPerformance({
+      userId: "demo-cadet-001",
+      topicTitle: "Theatre Commands",
+      transcript: [
+        {
+          id: "1",
+          speaker: "You",
+          chestNo: "Chest 01",
+          stance: "Candidate",
+          role: "candidate",
+          text: "Adding to Chest 07's budget point, phased pilot rollouts balance readiness and cost.",
+          timestamp: new Date().toISOString(),
+        },
+        ...replies,
+      ],
+    });
+    expect(evalGd.score).toBeGreaterThanOrEqual(55);
   });
 });

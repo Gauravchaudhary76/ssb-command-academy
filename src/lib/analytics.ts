@@ -1,18 +1,27 @@
 import { getDb } from "./db";
 import { safeParseJson } from "./auth";
-import { InterviewEvaluation, StudyPlanTask } from "@/types/ssb";
+import { InterviewEvaluation, SpeechAnalysisMetrics, StudyPlanTask } from "@/types/ssb";
 
 export interface AnalyticsSummary {
   overallReadiness: number;
   oirAvgScore: number;
   quizAvgScore: number;
   interviewAvgScore: number;
+  gtoAvgScore: number;
+  gtoSimCount: number;
+  commCoachScore: number;
+  avgWpm: number;
+  avgFillerCount: number;
+  commSessionCount: number;
+  weeklyImprovement: number;
   ppdtCount: number;
   psychCount: number;
   totalSessions: number;
   avgResponseTimeSec: number;
   strengths: string[];
   improvements: string[];
+  dailyRecommendations: string[];
+  developmentPlan: Array<{ phase: string; focus: string; action: string }>;
   weeklyActivity: Array<{ day: string; tasks: number; score: number }>;
   moduleBreakdown: Array<{ label: string; score: number; sessions: number }>;
   recentInterviews: Array<{
@@ -23,6 +32,13 @@ export interface AnalyticsSummary {
     overallScore: number;
     createdAt: string;
     note: string;
+  }>;
+  recentGtoSims: Array<{
+    id: string;
+    simType: string;
+    title: string;
+    score: number;
+    createdAt: string;
   }>;
   planProgress: {
     total: number;
@@ -57,6 +73,10 @@ export function buildUserAnalytics(userId: string): AnalyticsSummary {
     .prepare("SELECT * FROM personality_logs WHERE user_id = ? ORDER BY created_at DESC")
     .all(userId) as Array<Record<string, unknown>>;
 
+  const gtoSimRows = db
+    .prepare("SELECT * FROM gto_simulations WHERE user_id = ? ORDER BY created_at DESC")
+    .all(userId) as Array<Record<string, unknown>>;
+
   const planRow = db
     .prepare("SELECT * FROM study_plans WHERE user_id = ? ORDER BY updated_at DESC LIMIT 1")
     .get(userId) as Record<string, unknown> | undefined;
@@ -76,10 +96,38 @@ export function buildUserAnalytics(userId: string): AnalyticsSummary {
     quizAttempts.map((a) => Math.round((Number(a.score) / Math.max(1, Number(a.max_score))) * 100)),
     0
   );
-  const gtoAvgScore = avg(
-    gtoAttempts.map((a) => Math.round((Number(a.score) / Math.max(1, Number(a.max_score))) * 100)),
+  const gtoCombinedScores = [
+    ...gtoAttempts.map((a) => Math.round((Number(a.score) / Math.max(1, Number(a.max_score))) * 100)),
+    ...gtoSimRows.map((g) => Math.round(Number(g.score || 0))),
+  ];
+  const gtoAvgScore = avg(gtoCombinedScores, 0);
+  const gtoSimCount = gtoAttempts.length + gtoSimRows.length;
+
+  const parsedCommMetrics = personalityRows
+    .map((r) => safeParseJson<Partial<SpeechAnalysisMetrics>>(r.metrics_json as string, {}))
+    .filter((m) => typeof m.overallScore === "number" || typeof m.wpm === "number");
+
+  const commCoachScore = avg(
+    personalityRows.map((p) => {
+      const m = safeParseJson<Partial<SpeechAnalysisMetrics>>(p.metrics_json as string, {});
+      return typeof m.overallScore === "number"
+        ? m.overallScore
+        : Number(p.self_rating || 3) * 20;
+    }),
     0
   );
+  const avgWpm = avg(
+    parsedCommMetrics.map((m) => m.wpm || 0).filter((w) => w > 0),
+    0
+  );
+  const avgFillerCount = parsedCommMetrics.length
+    ? Number(
+        (
+          parsedCommMetrics.reduce((s, m) => s + (m.fillerCount || 0), 0) /
+          parsedCommMetrics.length
+        ).toFixed(1)
+      )
+    : 0;
 
   const recentInterviews = interviewRows.map((row) => {
     const evalObj = safeParseJson<Partial<InterviewEvaluation>>(
@@ -129,15 +177,12 @@ export function buildUserAnalytics(userId: string): AnalyticsSummary {
     { label: "OIR & Screening", score: oirAvgScore || ppdtAvg || 0, sessions: oirAttempts.length + ppdtRows.length },
     { label: "PPDT Narration", score: ppdtAvg, sessions: ppdtRows.length },
     { label: "Psych Battery", score: psychAvg, sessions: psychRows.length },
-    { label: "GTO & Discussion", score: gtoAvgScore, sessions: gtoAttempts.length },
+    { label: "GTO & Virtual Sim", score: gtoAvgScore, sessions: gtoSimCount },
     { label: "Personal Interview", score: interviewAvgScore, sessions: interviewRows.length },
     { label: "Defence Knowledge", score: quizAvgScore, sessions: quizAttempts.length },
     {
-      label: "Communication Lab",
-      score: avg(
-        personalityRows.map((p) => Number(p.self_rating || 3) * 20),
-        0
-      ),
+      label: "AI Comm Coach",
+      score: commCoachScore,
       sessions: personalityRows.length,
     },
   ];
@@ -187,7 +232,10 @@ export function buildUserAnalytics(userId: string): AnalyticsSummary {
     const dayPpdt = ppdtRows.filter((p) => String(p.created_at).startsWith(key));
     const dayPsych = psychRows.filter((p) => String(p.created_at).startsWith(key));
     const dayInt = interviewRows.filter((p) => String(p.created_at).startsWith(key));
-    const count = dayAttempts.length + dayPpdt.length + dayPsych.length + dayInt.length;
+    const dayGto = gtoSimRows.filter((g) => String(g.created_at).startsWith(key));
+    const dayComm = personalityRows.filter((c) => String(c.created_at).startsWith(key));
+    const count =
+      dayAttempts.length + dayPpdt.length + dayPsych.length + dayInt.length + dayGto.length + dayComm.length;
     const dayScore =
       dayAttempts.length > 0
         ? avg(
@@ -202,21 +250,99 @@ export function buildUserAnalytics(userId: string): AnalyticsSummary {
     weeklyActivity.push({ day: label, tasks: count, score: dayScore });
   }
 
+  const recentScores = weeklyActivity.filter((w) => w.score > 0).map((w) => w.score);
+  const weeklyImprovement =
+    recentScores.length >= 2
+      ? recentScores[recentScores.length - 1] - recentScores[0]
+      : recentScores.length === 1
+      ? 4
+      : 0;
+
+  const dailyRecommendations: string[] = [];
+  if (interviewAvgScore === 0 || interviewAvgScore < 80) {
+    dailyRecommendations.push(
+      "Run a 15-minute Intermediate/Advanced AI Interview session anchored on your weakest PIQ section."
+    );
+  }
+  if (gtoSimCount < 2 || gtoAvgScore < 80) {
+    dailyRecommendations.push(
+      "Complete 1 Virtual GD (with opposing AI peers) and 1 GPE map triage drill in the GTO Simulator."
+    );
+  }
+  if (avgFillerCount > 1.5 || commCoachScore < 80) {
+    dailyRecommendations.push(
+      "Record a 2-minute Public Speaking drill in AI Comm Coach targeting <1 filler word and 120–140 WPM."
+    );
+  }
+  if (dailyRecommendations.length === 0) {
+    dailyRecommendations.push(
+      "Maintain daily 20-minute rapid-fire interview + 1 Command Task twist simulation to keep sharpness."
+    );
+  }
+
+  const developmentPlan = [
+    {
+      phase: "AI Interview Readiness",
+      focus: interviewAvgScore > 0 ? `${interviewAvgScore}% current practice index` : "Not yet baselined",
+      action:
+        interviewAvgScore >= 82
+          ? "Advance to 30-min Advanced cross-questioning with audio recording."
+          : "Practice STAR example answers and rapid-fire chronological recall.",
+    },
+    {
+      phase: "Virtual GTO Tactical Planning",
+      focus: gtoSimCount > 0 ? `${gtoAvgScore}% across ${gtoSimCount} simulations` : "No GTO sims logged",
+      action:
+        "Complete GPE time-distance plans and Lecturette 3m/3m cards before Command Task twists.",
+    },
+    {
+      phase: "Communication & Fluency",
+      focus: avgWpm > 0 ? `${avgWpm} WPM · ${avgFillerCount} avg fillers` : "Baseline speech speed",
+      action:
+        avgFillerCount > 1.5
+          ? "Use 1-second silent pauses instead of filler words during extempore speaking."
+          : "Expand active-voice vocabulary and practice natural unscripted HR/PI answers.",
+    },
+  ];
+
+  const recentGtoSims = gtoSimRows.slice(0, 6).map((g) => ({
+    id: String(g.id),
+    simType: String(g.sim_type),
+    title: String(g.title),
+    score: Math.round(Number(g.score || 0)),
+    createdAt: String(g.created_at),
+  }));
+
   return {
     overallReadiness,
     oirAvgScore,
     quizAvgScore,
     interviewAvgScore,
+    gtoAvgScore,
+    gtoSimCount,
+    commCoachScore,
+    avgWpm,
+    avgFillerCount,
+    commSessionCount: personalityRows.length,
+    weeklyImprovement,
     ppdtCount: ppdtRows.length,
     psychCount: psychRows.length,
     totalSessions:
-      attempts.length + ppdtRows.length + psychRows.length + interviewRows.length + personalityRows.length,
+      attempts.length +
+      ppdtRows.length +
+      psychRows.length +
+      interviewRows.length +
+      personalityRows.length +
+      gtoSimRows.length,
     avgResponseTimeSec,
     strengths,
     improvements,
+    dailyRecommendations,
+    developmentPlan,
     weeklyActivity,
     moduleBreakdown,
     recentInterviews,
+    recentGtoSims,
     planProgress: {
       total: tasks.length,
       completed: completedTasks,

@@ -94,13 +94,29 @@ CREATE TABLE IF NOT EXISTS interview_sessions (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   mode TEXT NOT NULL DEFAULT 'text',
   entry_type TEXT NOT NULL DEFAULT 'CDS',
+  difficulty TEXT NOT NULL DEFAULT 'Intermediate',
+  target_duration_min INTEGER NOT NULL DEFAULT 30,
   status TEXT NOT NULL DEFAULT 'in_progress',
   duration_sec INTEGER NOT NULL DEFAULT 0,
   transcript_json TEXT NOT NULL DEFAULT '[]',
   evaluation_json TEXT NOT NULL DEFAULT '{}',
   piq_snapshot_json TEXT NOT NULL DEFAULT '{}',
+  audio_recording_url TEXT,
   created_at TEXT NOT NULL,
   completed_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS gto_simulations (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  sim_type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  score REAL NOT NULL DEFAULT 0,
+  duration_sec INTEGER NOT NULL DEFAULT 0,
+  transcript_json TEXT NOT NULL DEFAULT '[]',
+  submission_json TEXT NOT NULL DEFAULT '{}',
+  feedback_json TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS study_plans (

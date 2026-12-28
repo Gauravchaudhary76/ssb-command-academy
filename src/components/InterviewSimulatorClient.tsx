@@ -11,6 +11,7 @@ import {
   FileText,
   Mic,
   MicOff,
+  Pause,
   Play,
   Send,
   ShieldAlert,
@@ -20,16 +21,25 @@ import {
 } from "lucide-react";
 import { AppShell } from "./AppShell";
 import { MetricBar } from "./ReadinessCharts";
-import { EntryType, InterviewEvaluation, InterviewTurn, UserProfile } from "@/types/ssb";
+import {
+  DifficultyLevel,
+  EntryType,
+  InterviewEvaluation,
+  InterviewTurn,
+  UserProfile,
+} from "@/types/ssb";
 
 interface StoredSession {
   id: string;
   mode: string;
   entryType: string;
+  difficulty?: string;
+  targetDurationMin?: number;
   status: string;
   durationSec: number;
   transcript: InterviewTurn[];
   evaluation: InterviewEvaluation | null;
+  audioRecordingUrl?: string | null;
   createdAt: string;
 }
 
@@ -41,6 +51,8 @@ export function InterviewSimulatorClient({
   aiLabel: string;
 }) {
   const [entryType, setEntryType] = useState<EntryType>(user.entryType);
+  const [difficulty, setDifficulty] = useState<DifficultyLevel>("Intermediate");
+  const [targetDurationMin, setTargetDurationMin] = useState<15 | 30 | 45>(30);
   const [mode, setMode] = useState<"text" | "voice">("voice");
   const [ttsEnabled, setTtsEnabled] = useState(true);
   const [webcamOn, setWebcamOn] = useState(false);
@@ -48,6 +60,7 @@ export function InterviewSimulatorClient({
   const [showPostureGuide, setShowPostureGuide] = useState(true);
 
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const [isPaused, setIsPaused] = useState(false);
   const [transcript, setTranscript] = useState<InterviewTurn[]>([]);
   const [evaluation, setEvaluation] = useState<InterviewEvaluation | null>(null);
   const [shouldConclude, setShouldConclude] = useState(false);
@@ -55,10 +68,16 @@ export function InterviewSimulatorClient({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [loading, setLoading] = useState(false);
   const [isListening, setIsListening] = useState(false);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [audioDataUrl, setAudioDataUrl] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState("");
   const [pastSessions, setPastSessions] = useState<StoredSession[]>([]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioStreamRef = useRef<MediaStream | null>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recRef = useRef<any>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
@@ -73,6 +92,7 @@ export function InterviewSimulatorClient({
     loadPastSessions();
     return () => {
       streamRef.current?.getTracks().forEach((t) => t.stop());
+      audioStreamRef.current?.getTracks().forEach((t) => t.stop());
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
@@ -80,10 +100,10 @@ export function InterviewSimulatorClient({
   }, []);
 
   useEffect(() => {
-    if (!sessionId || evaluation) return;
+    if (!sessionId || evaluation || isPaused) return;
     const id = setInterval(() => setElapsedSec((s) => s + 1), 1000);
     return () => clearInterval(id);
-  }, [sessionId, evaluation]);
+  }, [sessionId, evaluation, isPaused]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -163,28 +183,89 @@ export function InterviewSimulatorClient({
     setIsListening(true);
   }
 
+  async function toggleAudioRecorder() {
+    if (isRecordingAudio) {
+      audioRecorderRef.current?.stop();
+      setIsRecordingAudio(false);
+      return;
+    }
+    setErrorMsg("");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioStreamRef.current = stream;
+      const mr = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+      mr.ondataavailable = (e) => {
+        if (e.data.size > 0) audioChunksRef.current.push(e.data);
+      };
+      mr.onstop = () => {
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          if (typeof reader.result === "string") setAudioDataUrl(reader.result);
+        };
+        reader.readAsDataURL(blob);
+        stream.getTracks().forEach((t) => t.stop());
+      };
+      mr.start();
+      audioRecorderRef.current = mr;
+      setIsRecordingAudio(true);
+    } catch {
+      setErrorMsg("Microphone permission unavailable. You can still type or use Chrome STT if allowed.");
+    }
+  }
+
   async function startInterview() {
     setLoading(true);
+    setErrorMsg("");
     setEvaluation(null);
     setShouldConclude(false);
+    setIsPaused(false);
+    setAudioDataUrl(null);
     setElapsedSec(0);
     try {
       const res = await fetch("/api/interview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "start", mode, entryType }),
+        body: JSON.stringify({
+          action: "start",
+          mode,
+          entryType,
+          difficulty,
+          targetDurationMin,
+        }),
       });
       const data = await res.json();
-      if (res.ok) {
-        setSessionId(data.sessionId);
-        setTranscript(data.transcript || []);
-        if (data.transcript?.[0]?.text) {
-          speakIO(data.transcript[0].text);
-        }
+      if (!res.ok) throw new Error(data.error || "Unable to start interview");
+      setSessionId(data.sessionId);
+      setTranscript(data.transcript || []);
+      if (data.transcript?.[0]?.text) {
+        speakIO(data.transcript[0].text);
       }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : "Failed to start interview");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function togglePauseInterview() {
+    if (!sessionId || evaluation) return;
+    const nextPaused = !isPaused;
+    setIsPaused(nextPaused);
+    if (nextPaused && typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    await fetch("/api/interview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: nextPaused ? "pause" : "resume",
+        sessionId,
+        elapsedSec,
+      }),
+    });
+    await loadPastSessions();
   }
 
   async function submitAnswer(e?: React.FormEvent) {
@@ -222,6 +303,10 @@ export function InterviewSimulatorClient({
   async function completeInterview() {
     if (!sessionId) return;
     if (isListening) toggleMic();
+    if (isRecordingAudio) {
+      audioRecorderRef.current?.stop();
+      setIsRecordingAudio(false);
+    }
     setLoading(true);
     try {
       const res = await fetch("/api/interview", {
@@ -231,11 +316,13 @@ export function InterviewSimulatorClient({
           action: "complete",
           sessionId,
           durationSec: elapsedSec,
+          audioRecordingUrl: audioDataUrl || undefined,
         }),
       });
       const data = await res.json();
       if (res.ok) {
         setEvaluation(data.evaluation);
+        setIsPaused(false);
         await loadPastSessions();
       }
     } finally {
@@ -248,6 +335,14 @@ export function InterviewSimulatorClient({
     setTranscript(s.transcript || []);
     setEvaluation(s.evaluation);
     setElapsedSec(s.durationSec || 0);
+    setAudioDataUrl(s.audioRecordingUrl || null);
+    setIsPaused(s.status === "paused");
+    if (s.difficulty === "Beginner" || s.difficulty === "Intermediate" || s.difficulty === "Advanced") {
+      setDifficulty(s.difficulty);
+    }
+    if (s.targetDurationMin === 15 || s.targetDurationMin === 30 || s.targetDurationMin === 45) {
+      setTargetDurationMin(s.targetDurationMin);
+    }
   }
 
   return (
@@ -280,6 +375,30 @@ export function InterviewSimulatorClient({
               <option>AFCAT</option>
               <option>NCC Special Entry</option>
               <option>TGC / TES / Other</option>
+            </select>
+
+            <select
+              value={difficulty}
+              disabled={Boolean(sessionId && !evaluation)}
+              onChange={(e) => setDifficulty(e.target.value as DifficultyLevel)}
+              className="rounded-xl border border-slate-700 bg-[#090f1a] px-3 py-2 text-xs text-white"
+              title="Interview Difficulty"
+            >
+              <option value="Beginner">Beginner IO</option>
+              <option value="Intermediate">Intermediate IO</option>
+              <option value="Advanced">Advanced IO</option>
+            </select>
+
+            <select
+              value={targetDurationMin}
+              disabled={Boolean(sessionId && !evaluation)}
+              onChange={(e) => setTargetDurationMin(Number(e.target.value) as 15 | 30 | 45)}
+              className="rounded-xl border border-slate-700 bg-[#090f1a] px-3 py-2 text-xs text-white"
+              title="Session Length"
+            >
+              <option value={15}>15 Min Mock</option>
+              <option value={30}>30 Min Mock</option>
+              <option value={45}>45 Min Mock</option>
             </select>
 
             <div className="flex rounded-xl border border-slate-800 bg-[#090f1a] p-1 text-xs">
@@ -332,14 +451,15 @@ export function InterviewSimulatorClient({
                 <div className="flex items-center gap-3">
                   <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#090f1a] px-3 py-1.5 font-mono-tech text-xs text-[#d1ab56]">
                     <Clock className="h-3.5 w-3.5" />
-                    {Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, "0")}
+                    {Math.floor(elapsedSec / 60)}:{String(elapsedSec % 60).padStart(2, "0")} /{" "}
+                    {targetDurationMin}:00
                   </span>
                   <Link href="/profile" className="text-xs text-[#8da668] hover:underline">
-                    Review PIQ Dossier
+                    Review PIQ / AI Provider
                   </Link>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {(!sessionId || evaluation) && (
                     <button
                       onClick={startInterview}
@@ -351,17 +471,53 @@ export function InterviewSimulatorClient({
                     </button>
                   )}
                   {sessionId && !evaluation && (
-                    <button
-                      onClick={completeInterview}
-                      disabled={loading || transcript.filter((t) => t.role === "candidate").length === 0}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#d1ab56]/50 bg-[#221d11] px-4 py-2 text-xs font-semibold text-[#e7ca83] hover:bg-[#2c2516] disabled:opacity-50"
-                    >
-                      <Square className="h-3.5 w-3.5" />
-                      End &amp; Generate Assessment
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={togglePauseInterview}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:border-[#8da668]"
+                      >
+                        {isPaused ? <Play className="h-3.5 w-3.5 text-[#8da668]" /> : <Pause className="h-3.5 w-3.5 text-[#d1ab56]" />}
+                        {isPaused ? "Resume" : "Pause"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={toggleAudioRecorder}
+                        className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                          isRecordingAudio
+                            ? "border-red-500/60 bg-red-950/50 text-red-200"
+                            : "border-slate-700 bg-slate-900 text-slate-200 hover:border-[#8da668]"
+                        }`}
+                      >
+                        {isRecordingAudio ? "Stop Audio Rec" : "Record Audio"}
+                      </button>
+                      <button
+                        onClick={completeInterview}
+                        disabled={loading || transcript.filter((t) => t.role === "candidate").length === 0}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#d1ab56]/50 bg-[#221d11] px-4 py-2 text-xs font-semibold text-[#e7ca83] hover:bg-[#2c2516] disabled:opacity-50"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                        End &amp; Assess
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
+
+              {errorMsg && (
+                <div className="rounded-xl border border-red-500/40 bg-red-950/40 px-3.5 py-2 text-xs text-red-200">
+                  {errorMsg}
+                </div>
+              )}
+
+              {audioDataUrl && (
+                <div className="rounded-xl border border-slate-800 bg-[#090f1a] p-3 space-y-1.5">
+                  <p className="text-[11px] font-medium text-[#8da668]">
+                    Recorded Interview Audio Playback
+                  </p>
+                  <audio controls src={audioDataUrl} className="h-8 w-full" />
+                </div>
+              )}
 
               {/* Transcript Stream */}
               <div className="max-h-[420px] min-h-[260px] space-y-3 overflow-y-auto rounded-xl border border-slate-800 bg-[#090f1a] p-4">
@@ -528,6 +684,19 @@ export function InterviewSimulatorClient({
                       {i + 1}. {r}
                     </p>
                   ))}
+                  {evaluation.recommendedPracticeQuestions &&
+                    evaluation.recommendedPracticeQuestions.length > 0 && (
+                      <div className="pt-2 border-t border-slate-800/80 mt-2 space-y-1">
+                        <p className="font-semibold text-[#d1ab56]">
+                          Recommended Follow-Up Practice Questions:
+                        </p>
+                        {evaluation.recommendedPracticeQuestions.map((q, idx) => (
+                          <p key={idx} className="text-slate-300">
+                            • {q}
+                          </p>
+                        ))}
+                      </div>
+                    )}
                 </div>
               </div>
             )}
