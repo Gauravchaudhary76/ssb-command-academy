@@ -137,6 +137,25 @@ export function PsychClient({ user, aiLabel }: { user: UserProfile; aiLabel: str
           </div>
         </div>
 
+        <div className="rounded-xl border border-slate-800 bg-[#0d1420] p-4 text-xs text-slate-300 space-y-1">
+          <p className="font-semibold text-[#d1ab56]">
+            {tab === "TAT" && "How TAT Works: 11 Pictures + 1 Blank Card (30s view + 4m write each)"}
+            {tab === "WAT" && "How WAT Works: 60 Words Back-to-Back (15 seconds per word)"}
+            {tab === "SRT" && "How SRT Works: 60 Real-Life Situations in 30 Minutes (~30s each)"}
+            {tab === "SDT" && "How SDT Works: 5 Honest Self-Perception Paragraphs in 15 Minutes"}
+          </p>
+          <p className="text-slate-400">
+            {tab === "TAT" &&
+              "Describe what led up to the scene, what the main character is actively doing now, and how it resolves practically."}
+            {tab === "WAT" &&
+              "Don't force proverbs or slogans—write the first natural, meaningful sentence reflecting how you honestly think."}
+            {tab === "SRT" &&
+              "Write crisp action-first steps showing safety priority, resourcefulness, and follow-through."}
+            {tab === "SDT" &&
+              "Write what parents, teachers, friends, and you genuinely observe—cross-checked against your PIQ for honesty."}
+          </p>
+        </div>
+
         <div className="flex items-start gap-2.5 rounded-xl border border-[#8da668]/30 bg-[#121c14] p-3.5 text-xs text-[#c7dea2]">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#8da668]" />
           <span>

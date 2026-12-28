@@ -277,6 +277,28 @@ export function Day1Client({ user, aiLabel }: { user: UserProfile; aiLabel: stri
           </div>
         </div>
 
+        <div className="rounded-xl border border-slate-800 bg-[#0d1420] p-4 text-xs text-slate-300 space-y-1.5">
+          <p className="font-semibold text-[#d1ab56]">
+            {tab === "oir"
+              ? "How Day 1 OIR Works (New Candidate Guide)"
+              : "How Day 1 PPDT Works (New Candidate Guide)"}
+          </p>
+          {tab === "oir" ? (
+            <p>
+              You receive two timed aptitude booklets (Verbal &amp; Non-Verbal, ~15–20 mins each, no
+              negative marking). High OIR accuracy puts you in a stronger Stage-I percentile bracket
+              before the afternoon screening conference.
+            </p>
+          ) : (
+            <p>
+              Step 1: Watch a hazy picture for <strong>30 seconds</strong>. Step 2: Take{" "}
+              <strong>1 minute</strong> to fill the Character Box (age, sex, mood) + main action,
+              then <strong>4 minutes</strong> to write a realistic story. Step 3: Narrate your story
+              aloud in ~1 minute, then help your group agree on one common story.
+            </p>
+          )}
+        </div>
+
         {tab === "oir" && (
           <div className="space-y-6">
             <div className="command-card p-4 flex flex-wrap items-center justify-between gap-3">
