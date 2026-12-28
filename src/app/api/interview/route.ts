@@ -1,0 +1,222 @@
+import { NextRequest, NextResponse } from "next/server";
+import crypto from "node:crypto";
+import { z } from "zod";
+import { getCurrentUser, safeParseJson, touchUserStreak } from "@/lib/auth";
+import { getDb } from "@/lib/db";
+import { mapPIQRow } from "@/lib/piq";
+import {
+  evaluateInterviewSession,
+  generateNextInterviewTurn,
+} from "@/lib/ai/engine";
+import { InterviewTurn } from "@/types/ssb";
+
+export const runtime = "nodejs";
+
+const interviewActionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("start"),
+    mode: z.enum(["text", "voice"]).default("text"),
+    entryType: z
+      .enum(["NDA", "CDS", "AFCAT", "NCC Special Entry", "TGC / TES / Other"])
+      .optional(),
+  }),
+  z.object({
+    action: z.literal("turn"),
+    sessionId: z.string().min(1),
+    answerText: z.string().min(2),
+    elapsedSec: z.number().min(0).default(0),
+  }),
+  z.object({
+    action: z.literal("complete"),
+    sessionId: z.string().min(1),
+    durationSec: z.number().min(0).default(0),
+  }),
+]);
+
+export async function GET(req: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const sessionId = req.nextUrl.searchParams.get("sessionId");
+  const db = getDb();
+
+  if (sessionId) {
+    const row = db
+      .prepare("SELECT * FROM interview_sessions WHERE id = ? AND user_id = ?")
+      .get(sessionId, user.id) as Record<string, unknown> | undefined;
+    if (!row) return NextResponse.json({ error: "Session not found" }, { status: 404 });
+
+    return NextResponse.json({
+      session: {
+        id: String(row.id),
+        mode: String(row.mode),
+        entryType: String(row.entry_type),
+        status: String(row.status),
+        durationSec: Number(row.duration_sec || 0),
+        transcript: safeParseJson<InterviewTurn[]>(row.transcript_json as string, []),
+        evaluation: safeParseJson(row.evaluation_json as string, null),
+        createdAt: String(row.created_at),
+        completedAt: row.completed_at ? String(row.completed_at) : null,
+      },
+    });
+  }
+
+  const rows = db
+    .prepare("SELECT * FROM interview_sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 20")
+    .all(user.id) as Array<Record<string, unknown>>;
+
+  const sessions = rows.map((row) => ({
+    id: String(row.id),
+    mode: String(row.mode),
+    entryType: String(row.entry_type),
+    status: String(row.status),
+    durationSec: Number(row.duration_sec || 0),
+    transcript: safeParseJson<InterviewTurn[]>(row.transcript_json as string, []),
+    evaluation: safeParseJson(row.evaluation_json as string, null),
+    createdAt: String(row.created_at),
+    completedAt: row.completed_at ? String(row.completed_at) : null,
+  }));
+
+  return NextResponse.json({ sessions });
+}
+
+export async function POST(req: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const body = await req.json();
+  const parsed = interviewActionSchema.safeParse(body);
+  if (!parsed.success) {
+    return NextResponse.json({ error: "Invalid interview request" }, { status: 400 });
+  }
+
+  const db = getDb();
+  const piqRow = db
+    .prepare("SELECT * FROM piq_profiles WHERE user_id = ?")
+    .get(user.id) as Record<string, unknown> | undefined;
+  const piq = mapPIQRow(piqRow, user.id);
+
+  if (parsed.data.action === "start") {
+    const entryType = parsed.data.entryType || user.entryType;
+    const firstTurn = await generateNextInterviewTurn({
+      userId: user.id,
+      piq,
+      entryType,
+      transcript: [],
+      elapsedSec: 0,
+    });
+
+    const transcript: InterviewTurn[] = [
+      {
+        id: `t-${crypto.randomUUID().slice(0, 6)}`,
+        role: "io",
+        text: firstTurn.question,
+        topic: firstTurn.topic,
+        followUpReason: firstTurn.followUpReason,
+        timestamp: new Date().toISOString(),
+      },
+    ];
+
+    const id = `int-${crypto.randomUUID().slice(0, 8)}`;
+    const now = new Date().toISOString();
+
+    db.prepare(`
+      INSERT INTO interview_sessions (id, user_id, mode, entry_type, status, duration_sec, transcript_json, evaluation_json, piq_snapshot_json, created_at)
+      VALUES (?, ?, ?, ?, 'in_progress', 0, ?, '{}', ?, ?)
+    `).run(
+      id,
+      user.id,
+      parsed.data.mode,
+      entryType,
+      JSON.stringify(transcript),
+      JSON.stringify({ board: user.targetBoard, entryType }),
+      now
+    );
+
+    touchUserStreak(user.id);
+    return NextResponse.json({
+      sessionId: id,
+      entryType,
+      mode: parsed.data.mode,
+      transcript,
+      shouldConclude: false,
+    });
+  }
+
+  if (parsed.data.action === "turn") {
+    const row = db
+      .prepare("SELECT * FROM interview_sessions WHERE id = ? AND user_id = ?")
+      .get(parsed.data.sessionId, user.id) as Record<string, unknown> | undefined;
+    if (!row) return NextResponse.json({ error: "Session not found" }, { status: 404 });
+
+    const transcript = safeParseJson<InterviewTurn[]>(row.transcript_json as string, []);
+    const candidateTurn: InterviewTurn = {
+      id: `t-${crypto.randomUUID().slice(0, 6)}`,
+      role: "candidate",
+      text: parsed.data.answerText.trim(),
+      timestamp: new Date().toISOString(),
+    };
+    const updatedTranscript = [...transcript, candidateTurn];
+
+    const next = await generateNextInterviewTurn({
+      userId: user.id,
+      piq,
+      entryType: (row.entry_type as typeof user.entryType) || user.entryType,
+      transcript: updatedTranscript,
+      elapsedSec: parsed.data.elapsedSec,
+    });
+
+    const ioTurn: InterviewTurn = {
+      id: `t-${crypto.randomUUID().slice(0, 6)}`,
+      role: "io",
+      text: next.question,
+      topic: next.topic,
+      followUpReason: next.followUpReason,
+      timestamp: new Date().toISOString(),
+    };
+
+    const finalTranscript = [...updatedTranscript, ioTurn];
+    db.prepare(
+      "UPDATE interview_sessions SET transcript_json = ?, duration_sec = ? WHERE id = ?"
+    ).run(JSON.stringify(finalTranscript), parsed.data.elapsedSec, parsed.data.sessionId);
+
+    return NextResponse.json({
+      transcript: finalTranscript,
+      latestIO: ioTurn,
+      shouldConclude: next.shouldConclude,
+    });
+  }
+
+  // complete
+  const row = db
+    .prepare("SELECT * FROM interview_sessions WHERE id = ? AND user_id = ?")
+    .get(parsed.data.sessionId, user.id) as Record<string, unknown> | undefined;
+  if (!row) return NextResponse.json({ error: "Session not found" }, { status: 404 });
+
+  const transcript = safeParseJson<InterviewTurn[]>(row.transcript_json as string, []);
+  const durationSec = Math.max(parsed.data.durationSec, Number(row.duration_sec || 0));
+
+  const evaluation = await evaluateInterviewSession({
+    userId: user.id,
+    piq,
+    entryType: (row.entry_type as typeof user.entryType) || user.entryType,
+    transcript,
+    durationSec,
+  });
+
+  const completedAt = new Date().toISOString();
+  db.prepare(`
+    UPDATE interview_sessions
+    SET status = 'completed', duration_sec = ?, evaluation_json = ?, completed_at = ?
+    WHERE id = ?
+  `).run(durationSec, JSON.stringify(evaluation), completedAt, parsed.data.sessionId);
+
+  touchUserStreak(user.id);
+  return NextResponse.json({
+    sessionId: parsed.data.sessionId,
+    status: "completed",
+    transcript,
+    evaluation,
+    completedAt,
+  });
+}
