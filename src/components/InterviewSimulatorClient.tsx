@@ -81,6 +81,7 @@ export function InterviewSimulatorClient({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recRef = useRef<any>(null);
   const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const wasSpeakingOnPauseRef = useRef(false);
 
   async function loadPastSessions() {
     const res = await fetch("/api/interview", { cache: "no-store" });
@@ -109,13 +110,32 @@ export function InterviewSimulatorClient({
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [transcript]);
 
-  function speakIO(text: string) {
-    if (!ttsEnabled || typeof window === "undefined" || !("speechSynthesis" in window)) return;
-    window.speechSynthesis.cancel();
+  function speakIO(text: string, force = false) {
+    if ((!ttsEnabled && !force) || typeof window === "undefined" || !("speechSynthesis" in window)) {
+      return;
+    }
+    const synth = window.speechSynthesis;
+    if (synth.paused) {
+      synth.resume();
+    }
+    synth.cancel();
+
     const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = "en-IN";
+    const voices = synth.getVoices();
+    const preferredVoice =
+      voices.find((v) => v.lang.toLowerCase() === "en-in") ||
+      voices.find((v) => v.lang.toLowerCase().startsWith("en-gb")) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith("en-us")) ||
+      voices.find((v) => v.lang.toLowerCase().startsWith("en"));
+    if (preferredVoice) {
+      utter.voice = preferredVoice;
+      utter.lang = preferredVoice.lang;
+    } else {
+      utter.lang = "en-US";
+    }
     utter.rate = 0.98;
-    window.speechSynthesis.speak(utter);
+    utter.volume = 1;
+    synth.speak(utter);
   }
 
   useEffect(() => {
@@ -253,9 +273,40 @@ export function InterviewSimulatorClient({
     if (!sessionId || evaluation) return;
     const nextPaused = !isPaused;
     setIsPaused(nextPaused);
-    if (nextPaused && typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
+
+    if (nextPaused) {
+      if (isListening) {
+        recRef.current?.stop?.();
+        setIsListening(false);
+      }
+      if (audioRecorderRef.current?.state === "recording") {
+        audioRecorderRef.current.pause();
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        const synth = window.speechSynthesis;
+        wasSpeakingOnPauseRef.current = synth.speaking || synth.pending;
+        if (synth.speaking && !synth.paused) {
+          synth.pause();
+        }
+      }
+    } else {
+      if (audioRecorderRef.current?.state === "paused") {
+        audioRecorderRef.current.resume();
+      }
+      if (ttsEnabled && typeof window !== "undefined" && "speechSynthesis" in window) {
+        const synth = window.speechSynthesis;
+        if (synth.paused && synth.speaking) {
+          synth.resume();
+        } else {
+          const lastIO = [...transcript].reverse().find((t) => t.role === "io");
+          if (lastIO && (wasSpeakingOnPauseRef.current || !synth.speaking)) {
+            speakIO(lastIO.text, true);
+          }
+        }
+        wasSpeakingOnPauseRef.current = false;
+      }
     }
+
     await fetch("/api/interview", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -426,7 +477,18 @@ export function InterviewSimulatorClient({
             </div>
 
             <button
-              onClick={() => setTtsEnabled((v) => !v)}
+              onClick={() => {
+                const next = !ttsEnabled;
+                setTtsEnabled(next);
+                if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                  if (!next) {
+                    window.speechSynthesis.cancel();
+                  } else {
+                    const lastIO = [...transcript].reverse().find((t) => t.role === "io");
+                    if (lastIO && !isPaused) speakIO(lastIO.text, true);
+                  }
+                }
+              }}
               className="rounded-xl border border-slate-700 bg-[#090f1a] p-2 text-slate-300 hover:text-white"
               title={ttsEnabled ? "Mute IO Voice" : "Enable IO Voice"}
             >
@@ -550,11 +612,24 @@ export function InterviewSimulatorClient({
                         <span className="font-mono-tech text-[11px] font-semibold text-[#d1ab56]">
                           {turn.role === "io" ? "INTERVIEWING OFFICER" : "CANDIDATE"}
                         </span>
-                        {turn.topic && (
-                          <span className="rounded bg-slate-900/90 px-2 py-0.5 text-[10px] text-[#8da668]">
-                            {turn.topic}
-                          </span>
-                        )}
+                        <div className="flex items-center gap-2">
+                          {turn.role === "io" && (
+                            <button
+                              type="button"
+                              onClick={() => speakIO(turn.text, true)}
+                              className="inline-flex items-center gap-1 rounded bg-slate-900/90 px-2 py-0.5 text-[10px] text-slate-300 hover:text-white"
+                              title="Read IO question aloud"
+                            >
+                              <Volume2 className="h-3 w-3 text-[#8da668]" />
+                              Listen
+                            </button>
+                          )}
+                          {turn.topic && (
+                            <span className="rounded bg-slate-900/90 px-2 py-0.5 text-[10px] text-[#8da668]">
+                              {turn.topic}
+                            </span>
+                          )}
+                        </div>
                       </div>
                       <p className="text-xs sm:text-sm leading-relaxed">{turn.text}</p>
                       {turn.followUpReason && (
