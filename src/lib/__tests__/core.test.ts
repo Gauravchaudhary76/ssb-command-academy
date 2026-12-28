@@ -4,6 +4,7 @@ import { generateStudyPlanTasks, rebalanceStudyPlanTasks } from "@/lib/study-pla
 import { evaluateInterviewSession, generateNextInterviewTurn } from "@/lib/ai/engine";
 import { computeLocalSpeechMetrics } from "@/lib/ai/comm-coach";
 import { evaluateGDPerformance, generateGDGroupResponses } from "@/lib/ai/gto-engine";
+import { generateProceduralOIRSet, parseRssItems } from "@/lib/live-sync";
 import { getDb } from "@/lib/db";
 import { PIQProfile } from "@/types/ssb";
 
@@ -161,5 +162,17 @@ describe("Core SSB Platform Logic", () => {
       ],
     });
     expect(evalGd.score).toBeGreaterThanOrEqual(55);
+  });
+
+  it("parses defence RSS items and generates fresh OIR reasoning questions", () => {
+    const sampleXml = `<rss><channel><item><title>Indian Navy conducts joint maritime exercise in Arabian Sea - PIB</title><link>https://pib.gov.in/test-123</link><pubDate>Mon, 28 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>`;
+    const parsed = parseRssItems(sampleXml, "PIB");
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].category).toBe("Indian Navy");
+    expect(parsed[0].publishedDate).toBe("2026-12-28");
+
+    const freshOir = generateProceduralOIRSet("Intermediate");
+    expect(freshOir).toHaveLength(4);
+    expect(freshOir.every((q) => q.options.length === 4 && q.explanation.length > 10)).toBe(true);
   });
 });

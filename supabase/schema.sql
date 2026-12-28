@@ -152,3 +152,26 @@ CREATE TABLE IF NOT EXISTS personality_logs (
   ai_feedback_json TEXT NOT NULL DEFAULT '{}',
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS live_briefings (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  summary TEXT NOT NULL,
+  key_facts_json TEXT NOT NULL DEFAULT '[]',
+  published_date TEXT NOT NULL,
+  source_name TEXT NOT NULL,
+  source_url TEXT NOT NULL,
+  fetched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dynamic_questions (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  topic TEXT NOT NULL,
+  difficulty TEXT NOT NULL DEFAULT 'Intermediate',
+  payload_json TEXT NOT NULL,
+  source_title TEXT,
+  source_url TEXT,
+  created_at TEXT NOT NULL
+);

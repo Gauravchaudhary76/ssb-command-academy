@@ -11,6 +11,7 @@ import {
   generateGDGroupResponses,
 } from "@/lib/ai/gto-engine";
 import { COMMAND_TASK_SCENARIOS, GPE_SCENARIOS } from "@/lib/data/gto-scenarios";
+import { getDynamicGTOTopics } from "@/lib/live-sync";
 import { GDMessage } from "@/types/ssb";
 
 export const runtime = "nodejs";
@@ -108,7 +109,8 @@ export async function GET() {
     .filter((h) => h.simType === "IO")
     .map((h) => h.title);
 
-  return NextResponse.json({ history, completedObstacles });
+  const dynamicTopics = await getDynamicGTOTopics();
+  return NextResponse.json({ history, completedObstacles, dynamicTopics });
 }
 
 export async function POST(req: NextRequest) {

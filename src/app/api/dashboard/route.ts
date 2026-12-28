@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentUser, touchUserStreak } from "@/lib/auth";
 import { buildUserAnalytics } from "@/lib/analytics";
 import { getUserAIConfig } from "@/lib/ai/engine";
-import { DEFENCE_BRIEFINGS } from "@/lib/data/defence-knowledge";
+import { syncLiveDefenceNews } from "@/lib/live-sync";
 
 export const runtime = "nodejs";
 
@@ -15,6 +15,7 @@ export async function GET() {
   touchUserStreak(user.id);
   const analytics = buildUserAnalytics(user.id);
   const aiConfig = getUserAIConfig(user.id);
+  const { briefings, lastSyncedAt } = await syncLiveDefenceNews(false);
 
   return NextResponse.json({
     user,
@@ -26,6 +27,7 @@ export async function GET() {
       voiceEnabled: aiConfig.voiceEnabled,
       webcamEnabled: aiConfig.webcamEnabled,
     },
-    currentAffairs: DEFENCE_BRIEFINGS.slice(0, 3),
+    currentAffairs: briefings.slice(0, 4),
+    lastSyncedAt,
   });
 }

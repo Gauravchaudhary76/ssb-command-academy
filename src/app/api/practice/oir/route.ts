@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import crypto from "node:crypto";
 import { z } from "zod";
-import { getCurrentUser, touchUserStreak } from "@/lib/auth";
+import { getCurrentUser, safeParseJson, touchUserStreak } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { OIR_QUESTIONS } from "@/lib/data/oir-bank";
+import { generateProceduralOIRSet } from "@/lib/live-sync";
+import { DifficultyLevel, OIRQuestion } from "@/types/ssb";
 
 export const runtime = "nodejs";
 
@@ -26,8 +28,26 @@ export async function GET(req: NextRequest) {
   const difficulty = req.nextUrl.searchParams.get("difficulty") || "All";
   const category = req.nextUrl.searchParams.get("category") || "All";
   const shuffle = req.nextUrl.searchParams.get("shuffle") === "1";
+  const generateFresh = req.nextUrl.searchParams.get("generate") === "1";
 
-  let items = OIR_QUESTIONS.filter((q) => {
+  const db = getDb();
+  let freshSet: OIRQuestion[] = [];
+
+  if (generateFresh) {
+    const genDiff: DifficultyLevel =
+      difficulty === "Beginner" || difficulty === "Advanced" ? difficulty : "Intermediate";
+    freshSet = generateProceduralOIRSet(genDiff);
+    const now = new Date().toISOString();
+    const insert = db.prepare(`
+      INSERT OR REPLACE INTO dynamic_questions (id, kind, topic, difficulty, payload_json, created_at)
+      VALUES (?, 'OIR', ?, ?, ?, ?)
+    `);
+    for (const q of freshSet) {
+      insert.run(q.id, q.category, q.difficulty, JSON.stringify(q), now);
+    }
+  }
+
+  let items = [...freshSet, ...OIR_QUESTIONS].filter((q) => {
     const diffOk = difficulty === "All" || q.difficulty === difficulty;
     const catOk = category === "All" || q.category === category;
     return diffOk && catOk;
@@ -37,14 +57,13 @@ export async function GET(req: NextRequest) {
     items = [...items].sort(() => Math.random() - 0.5);
   }
 
-  const db = getDb();
   const history = db
     .prepare(
       "SELECT id, sub_type, difficulty, score, max_score, duration_sec, created_at FROM practice_attempts WHERE user_id = ? AND module = 'OIR' ORDER BY created_at DESC LIMIT 10"
     )
     .all(user.id);
 
-  return NextResponse.json({ questions: items, history });
+  return NextResponse.json({ questions: items, history, generatedCount: freshSet.length });
 }
 
 export async function POST(req: NextRequest) {
@@ -57,7 +76,15 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Invalid OIR submission" }, { status: 400 });
   }
 
-  const questionMap = new Map(OIR_QUESTIONS.map((q) => [q.id, q]));
+  const db = getDb();
+  const dynRows = db
+    .prepare("SELECT payload_json FROM dynamic_questions WHERE kind = 'OIR'")
+    .all() as Array<{ payload_json: string }>;
+  const dynQuestions = dynRows
+    .map((r) => safeParseJson<OIRQuestion | null>(r.payload_json, null))
+    .filter((q): q is OIRQuestion => Boolean(q));
+
+  const questionMap = new Map([...dynQuestions, ...OIR_QUESTIONS].map((q) => [q.id, q]));
   let correct = 0;
   const breakdown = parsed.data.answers.map((ans) => {
     const q = questionMap.get(ans.questionId);
@@ -78,7 +105,6 @@ export async function POST(req: NextRequest) {
   const id = `oir-${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
 
-  const db = getDb();
   db.prepare(`
     INSERT INTO practice_attempts (id, user_id, module, sub_type, difficulty, score, max_score, duration_sec, responses_json, feedback_json, created_at)
     VALUES (?, ?, 'OIR', ?, ?, ?, 100, ?, ?, ?, ?)

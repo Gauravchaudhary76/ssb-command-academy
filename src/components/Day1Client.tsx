@@ -85,11 +85,12 @@ export function Day1Client({ user, aiLabel }: { user: UserProfile; aiLabel: stri
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const speechRecRef = useRef<any>(null);
 
-  async function loadOIR(shuffle = false) {
+  async function loadOIR(shuffle = false, generateFresh = false) {
     const params = new URLSearchParams({
       difficulty,
       category,
       shuffle: shuffle ? "1" : "0",
+      generate: generateFresh ? "1" : "0",
     });
     const res = await fetch(`/api/practice/oir?${params.toString()}`, { cache: "no-store" });
     const data = await res.json();
@@ -335,10 +336,16 @@ export function Day1Client({ user, aiLabel }: { user: UserProfile; aiLabel: stri
                   Timed Mode
                 </label>
                 <button
-                  onClick={() => loadOIR(true)}
+                  onClick={() => loadOIR(true, false)}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-medium text-slate-200 hover:border-[#8da668]"
                 >
                   <Shuffle className="h-3.5 w-3.5" /> Apply &amp; Shuffle
+                </button>
+                <button
+                  onClick={() => loadOIR(true, true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#d1ab56]/50 bg-[#221d11] px-3 py-2 text-xs font-semibold text-[#e7ca83] hover:bg-[#2d2515]"
+                >
+                  + Generate Fresh OIR Mock
                 </button>
               </div>
 

@@ -34,6 +34,9 @@ export function VirtualGTOSimulator() {
   const [completedObstacles, setCompletedObstacles] = useState<string[]>([]);
 
   // A. GD Simulator
+  const [gdTopicsList, setGdTopicsList] = useState<
+    Array<{ id: string; title: string; prompt: string; isLive?: boolean }>
+  >(VIRTUAL_GD_TOPICS);
   const [gdTopicIdx, setGdTopicIdx] = useState(0);
   const [gdTranscript, setGdTranscript] = useState<GDMessage[]>([]);
   const [gdInput, setGdInput] = useState("");
@@ -108,6 +111,14 @@ export function VirtualGTOSimulator() {
       const data = await res.json();
       setHistory(data.history || []);
       setCompletedObstacles(data.completedObstacles || []);
+      if (data.dynamicTopics?.gdTopics?.length) {
+        setGdTopicsList([...data.dynamicTopics.gdTopics, ...VIRTUAL_GD_TOPICS]);
+      }
+      if (data.dynamicTopics?.lecturetteTopics?.length) {
+        setLectTopics((prev) =>
+          Array.from(new Set([...data.dynamicTopics.lecturetteTopics, ...prev])).slice(0, 4)
+        );
+      }
     }
   }
 
@@ -188,7 +199,7 @@ export function VirtualGTOSimulator() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "gd_turn",
-          topicTitle: VIRTUAL_GD_TOPICS[gdTopicIdx].title,
+          topicTitle: gdTopicsList[gdTopicIdx % gdTopicsList.length].title,
           candidatePoint: userMsg.text,
           transcript: nextTranscript,
         }),
@@ -210,7 +221,7 @@ export function VirtualGTOSimulator() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           action: "gd_finish",
-          topicTitle: VIRTUAL_GD_TOPICS[gdTopicIdx].title,
+          topicTitle: gdTopicsList[gdTopicIdx % gdTopicsList.length].title,
           durationSec: 300,
           transcript: gdTranscript,
         }),
@@ -385,16 +396,16 @@ export function VirtualGTOSimulator() {
                   VIRTUAL GD ROOM · 5 AI CANDIDATES
                 </span>
                 <h2 className="font-display text-lg font-bold text-white">
-                  {VIRTUAL_GD_TOPICS[gdTopicIdx].title}
+                  {gdTopicsList[gdTopicIdx % gdTopicsList.length].title}
                 </h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  {VIRTUAL_GD_TOPICS[gdTopicIdx].prompt}
+                  {gdTopicsList[gdTopicIdx % gdTopicsList.length].prompt}
                 </p>
               </div>
               <div className="flex gap-2">
                 <button
                   onClick={() => {
-                    setGdTopicIdx((i) => (i + 1) % VIRTUAL_GD_TOPICS.length);
+                    setGdTopicIdx((i) => (i + 1) % gdTopicsList.length);
                     setGdTranscript([]);
                     setGdReport(null);
                   }}
