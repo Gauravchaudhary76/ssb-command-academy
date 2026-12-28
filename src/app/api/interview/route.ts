@@ -96,7 +96,7 @@ export async function GET(req: NextRequest) {
     status: String(row.status),
     durationSec: Number(row.duration_sec || 0),
     transcript: safeParseJson<InterviewTurn[]>(row.transcript_json as string, []),
-    evaluation: safeParseJson(row.evaluation_json as string, null),
+    evaluation: parseCompletedEvaluation(row.evaluation_json, row.status),
     audioRecordingUrl: row.audio_recording_url ? String(row.audio_recording_url) : null,
     createdAt: String(row.created_at),
     completedAt: row.completed_at ? String(row.completed_at) : null,
